@@ -118,7 +118,7 @@ export function Header() {
           >
             <User className="h-3.5 w-3.5" />
             <span className="hidden max-w-[110px] truncate sm:inline">
-              {currentUser ? currentUser.displayName.split(' ')[0] : 'Login'}
+              {currentUser ? (currentUser.displayName || currentUser.email || 'User').split(' ')[0] : 'Login'}
             </span>
           </Link>
 
