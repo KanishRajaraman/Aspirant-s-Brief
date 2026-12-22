@@ -1,0 +1,109 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Administrator check: requires either Firebase custom claim `admin == true`
+    // OR the user's own `users/{uid}` document having `role == 'admin'`.
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      );
+    }
+
+    // ---- Users ----
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      // Users can create their own profile ONLY with role == 'user' (no self-escalation)
+      allow create: if isOwner(uid)
+                    && request.resource.data.role == 'user'
+                    && request.resource.data.uid == uid;
+      // Users can update profile display fields but CANNOT change their role
+      allow update: if (isOwner(uid) && request.resource.data.role == resource.data.role)
+                    || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // ---- Published Current Affairs Articles (Public Read, Admin Write Only) ----
+    match /published_articles/{articleId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ---- Community News Submissions ----
+    match /news_submissions/{submissionId} {
+      // Contributors can read their own submissions; admins can read all
+      allow read: if isAdmin() || (isSignedIn() && resource.data.contributorId == request.auth.uid);
+
+      // Registered users may create ONLY 'Pending Verification' submissions owned by themselves
+      allow create: if isSignedIn()
+                    && request.resource.data.contributorId == request.auth.uid
+                    && request.resource.data.status == 'Pending Verification'
+                    && request.resource.data.sourceUrl is string
+                    && request.resource.data.sourceUrl.matches('^https?://.+');
+
+      // Contributors can ONLY edit and resubmit when status is 'Changes Required'
+      allow update: if isAdmin() || (
+        isSignedIn()
+        && resource.data.contributorId == request.auth.uid
+        && resource.data.status == 'Changes Required'
+        && request.resource.data.status == 'Pending Verification'
+        && request.resource.data.contributorId == resource.data.contributorId
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // ---- Static GK Repository ----
+    match /static_gk_topics/{topicId} {
+      allow read: if resource.data.isPublished == true || isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ---- Flashcards (Public read ONLY for published cards) ----
+    match /flashcards/{flashcardId} {
+      allow read: if resource.data.isPublished == true || isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ---- Bookmarks (Private per user) ----
+    match /bookmarks/{bookmarkId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && request.resource.data.userId == request.auth.uid;
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow update: if false;
+    }
+
+    // ---- Flashcard Progress (Private per user) ----
+    match /flashcard_progress/{progressId} {
+      allow read: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create, update: if isSignedIn()
+                            && request.resource.data.userId == request.auth.uid
+                            && request.resource.data.status in ['learned', 'needs_revision'];
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    // ---- Categories (Public Read, Admin Write) ----
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---- Moderation Logs (Admin Read & Append-Only) ----
+    match /moderation_logs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && request.resource.data.actorId == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}
