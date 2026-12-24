@@ -71,6 +71,7 @@ export function AdminDashboardPage() {
   const [editCards, setEditCards] = useState<FlashcardDraft[]>([]);
   const [markHighlight, setMarkHighlight] = useState(false);
   const [modReason, setModReason] = useState('');
+  const [isModerating, setIsModerating] = useState(false);
 
   // Static GK form state
   const [gkModalOpen, setGkModalOpen] = useState(false);
@@ -147,39 +148,85 @@ export function AdminDashboardPage() {
     setEditCards(sub.flashcards.map((f) => ({ ...f })));
     setMarkHighlight(false);
     setModReason('');
+    setIsModerating(false);
   };
 
   const handleApprove = async () => {
     if (!reviewSub || !editArticle) return;
-    const finalArticle: ArticleStructuredContent = {
-      ...editArticle,
-      keyHighlights: editHighlights
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean),
-    };
-    await approveSubmission(reviewSub.id, finalArticle, editCards, markHighlight);
-    setReviewSub(null);
+
+    setIsModerating(true);
+    try {
+      const finalArticle: ArticleStructuredContent = {
+        ...editArticle,
+        keyHighlights: editHighlights
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean),
+      };
+
+      await approveSubmission(
+        reviewSub.id,
+        finalArticle,
+        editCards,
+        markHighlight
+      );
+
+      setReviewSub(null);
+    } catch (error) {
+      console.error('APPROVE ERROR:', error);
+      notify(
+        error instanceof Error ? error.message : 'Approval failed. Check console.',
+        'error'
+      );
+    } finally {
+      setIsModerating(false);
+    }
   };
 
   const handleReject = async () => {
     if (!reviewSub) return;
+
     if (!modReason.trim()) {
       notify('Please provide a rejection reason for the contributor.', 'error');
       return;
     }
-    await rejectSubmission(reviewSub.id, modReason);
-    setReviewSub(null);
+
+    setIsModerating(true);
+    try {
+      await rejectSubmission(reviewSub.id, modReason);
+      setReviewSub(null);
+    } catch (error) {
+      console.error('REJECT ERROR:', error);
+      notify(
+        error instanceof Error ? error.message : 'Rejection failed. Check console.',
+        'error'
+      );
+    } finally {
+      setIsModerating(false);
+    }
   };
 
   const handleRequestChanges = async () => {
     if (!reviewSub) return;
+
     if (!modReason.trim()) {
       notify('Please specify what changes are required.', 'error');
       return;
     }
-    await requestChangesSubmission(reviewSub.id, modReason);
-    setReviewSub(null);
+
+    setIsModerating(true);
+    try {
+      await requestChangesSubmission(reviewSub.id, modReason);
+      setReviewSub(null);
+    } catch (error) {
+      console.error('REQUEST CHANGES ERROR:', error);
+      notify(
+        error instanceof Error ? error.message : 'Request changes failed. Check console.',
+        'error'
+      );
+    } finally {
+      setIsModerating(false);
+    }
   };
 
   const openNewGK = () => {
@@ -889,23 +936,26 @@ export function AdminDashboardPage() {
                 <button
                   type="button"
                   onClick={handleReject}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                  disabled={isModerating}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <XCircle className="h-3.5 w-3.5" /> Reject
+                  <XCircle className="h-3.5 w-3.5" /> {isModerating ? 'Working...' : 'Reject'}
                 </button>
                 <button
                   type="button"
                   onClick={handleRequestChanges}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-orange-300 bg-orange-50 px-3.5 py-2 text-xs font-semibold text-orange-800 hover:bg-orange-100"
+                  disabled={isModerating}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-orange-300 bg-orange-50 px-3.5 py-2 text-xs font-semibold text-orange-800 hover:bg-orange-100 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <MessageSquareWarning className="h-3.5 w-3.5" /> Request Changes
+                  <MessageSquareWarning className="h-3.5 w-3.5" /> {isModerating ? 'Working...' : 'Request Changes'}
                 </button>
                 <button
                   type="button"
                   onClick={handleApprove}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                  disabled={isModerating}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <CheckCircle2 className="h-3.5 w-3.5" /> Approve &amp; Publish Live
+                  <CheckCircle2 className="h-3.5 w-3.5" /> {isModerating ? 'Working...' : 'Approve & Publish Live'}
                 </button>
               </div>
             </div>

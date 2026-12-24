@@ -458,7 +458,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         ...entry,
       };
       if (mode === 'firebase' && db) {
-        await setDoc(doc(db, 'moderation_logs', log.id), log);
+        try {
+          await setDoc(doc(db, 'moderation_logs', log.id), log);
+        } catch (error) {
+          console.error('MODERATION LOG ERROR:', error);
+        }
       } else {
         setModerationLogs((prev) => {
           const next = [log, ...prev];
