@@ -298,7 +298,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (snap.exists()) {
           const data = snap.data() as UserProfile;
           const role: UserRole = token.claims.admin === true ? 'admin' : data.role || 'user';
-          setCurrentUser({ ...data, role });
+          const storedDisplayName =
+            typeof data.displayName === 'string' ? data.displayName.trim() : '';
+          const displayName =
+            storedDisplayName ||
+            fbUser.displayName?.trim() ||
+            fbUser.email?.split('@')[0] ||
+            'Aspirant';
+          setCurrentUser({ ...data, displayName, role });
         } else {
           const profile: UserProfile = {
             uid: fbUser.uid,
@@ -667,7 +674,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         updatedAt: now,
         isTodayHighlight,
         submissionId: target.id,
-        isSample: target.isSample,
+        ...(target.isSample !== undefined ? { isSample: target.isSample } : {}),
       };
 
       const newCards: Flashcard[] = editedFlashcards
@@ -684,7 +691,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           publicationDate: editedArticle.publicationDate,
           createdAt: now,
           isPublished: true,
-          isSample: target.isSample,
+          ...(target.isSample !== undefined ? { isSample: target.isSample } : {}),
         }));
 
       if (mode === 'firebase' && db) {
