@@ -210,6 +210,7 @@ export interface ModerationLog {
     | 'edit_submission'
     | 'unpublish_article'
     | 'update_article'
+    | 'create_article_from_document'
     | 'create_static_gk'
     | 'update_static_gk'
     | 'delete_static_gk'
@@ -248,6 +249,14 @@ export interface ExtractAndProcessResult {
   };
   article?: ArticleStructuredContent;
   flashcards?: FlashcardDraft[];
+  aiModel?: string;
+  code?: string;
+  error?: string;
+}
+
+export interface ProcessNewsDocumentResult {
+  success: boolean;
+  articles?: ArticleStructuredContent[];
   aiModel?: string;
   code?: string;
   error?: string;

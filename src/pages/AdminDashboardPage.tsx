@@ -7,11 +7,13 @@ import {
   ExternalLink,
   History,
   Layers,
+  Loader2,
   Lock,
   MessageSquareWarning,
   Plus,
   Shield,
   Trash2,
+  Upload,
   X,
   XCircle,
 } from 'lucide-react';
@@ -27,9 +29,11 @@ import type {
   StaticGKCategory,
 } from '../types';
 import { CategoryBadge, ExamBadge, SampleBadge, StatusBadge } from '../components/Badges';
+import { processNewsPdf } from '../services/api';
 
 type AdminTab =
   | 'queue'
+  | 'document'
   | 'articles'
   | 'static_gk'
   | 'flashcards'
@@ -40,6 +44,7 @@ type AdminTab =
 export function AdminDashboardPage() {
   const {
     currentUser,
+    mode,
     isAdmin,
     articles,
     submissions,
@@ -52,6 +57,7 @@ export function AdminDashboardPage() {
     rejectSubmission,
     requestChangesSubmission,
     updatePublishedArticle,
+    publishArticleFromDocument,
     unpublishArticle,
     saveStaticGKTopic,
     deleteStaticGKTopic,
@@ -63,6 +69,13 @@ export function AdminDashboardPage() {
   } = useApp();
 
   const [tab, setTab] = useState<AdminTab>('queue');
+  const [documentDrafts, setDocumentDrafts] = useState<
+    Array<{ id: string; article: ArticleStructuredContent }>
+  >([]);
+  const [documentName, setDocumentName] = useState('');
+  const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [processingDocument, setProcessingDocument] = useState(false);
+  const [publishingDocumentDraftId, setPublishingDocumentDraftId] = useState<string | null>(null);
 
   // Review modal state
   const [reviewSub, setReviewSub] = useState<NewsSubmission | null>(null);
@@ -229,6 +242,66 @@ export function AdminDashboardPage() {
     }
   };
 
+  const handleImportPdf = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (
+      documentDrafts.length > 0 &&
+      !window.confirm('Replace the current drafts after the new PDF is processed?')
+    ) {
+      return;
+    }
+    if (mode !== 'firebase') {
+      notify('PDF import requires Firebase sign-in so the backend can verify your admin role.', 'error');
+      return;
+    }
+
+    setProcessingDocument(true);
+    try {
+      const result = await processNewsPdf(file, geminiApiKey);
+      setDocumentDrafts(
+        result.articles.map((article, index) => ({
+          id: `${Date.now()}-${index}`,
+          article,
+        }))
+      );
+      setDocumentName(file.name);
+      notify(`Created ${result.articles.length} editable news draft(s). Review before publishing.`, 'success');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'PDF processing failed.', 'error');
+    } finally {
+      setProcessingDocument(false);
+    }
+  };
+
+  const updateDocumentDraft = (id: string, patch: Partial<ArticleStructuredContent>) => {
+    setDocumentDrafts((drafts) =>
+      drafts.map((draft) =>
+        draft.id === id ? { ...draft, article: { ...draft.article, ...patch } } : draft
+      )
+    );
+  };
+
+  const handlePublishDocumentDraft = async (id: string) => {
+    const draft = documentDrafts.find((item) => item.id === id);
+    if (!draft) return;
+    if (!draft.article.title.trim() || !draft.article.summary.trim()) {
+      notify('Each article needs a title and summary before publishing.', 'error');
+      return;
+    }
+
+    setPublishingDocumentDraftId(id);
+    try {
+      await publishArticleFromDocument(draft.article);
+      setDocumentDrafts((drafts) => drafts.filter((item) => item.id !== id));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not publish this news article.', 'error');
+    } finally {
+      setPublishingDocumentDraftId(null);
+    }
+  };
+
   const openNewGK = () => {
     setGkEditId(undefined);
     setGkTitle('');
@@ -362,6 +435,7 @@ export function AdminDashboardPage() {
         {(
           [
             { id: 'queue', label: `Verification Queue (${pendingSubs.length})` },
+            { id: 'document', label: 'Import PDF' },
             { id: 'articles', label: `Published (${articles.length})` },
             { id: 'static_gk', label: `Static GK (${staticGkTopics.length})` },
             { id: 'flashcards', label: `Flashcards (${flashcards.length})` },
@@ -385,6 +459,258 @@ export function AdminDashboardPage() {
           </button>
         ))}
       </div>
+
+      {/* TAB: Verification Queue */}
+      {tab === 'document' && (
+        <div className="space-y-4">
+          <div className="ab-card space-y-4 p-5">
+            <div>
+              <h2 className="font-serif text-lg font-bold text-slate-900 dark:text-white">
+                Add news from a daily PDF
+              </h2>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                Gemini will extract separate news items as drafts. Review and publish each one
+                individually. PDFs are processed for extraction and are not saved by this app.
+              </p>
+            </div>
+            {mode !== 'firebase' && (
+              <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                PDF import is available in Firebase mode, where the backend can verify your
+                administrator account.
+              </p>
+            )}
+            <div className="grid gap-3 md:grid-cols-[1fr_2fr]">
+              <label className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                Gemini API key (optional)
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={geminiApiKey}
+                  onChange={(event) => setGeminiApiKey(event.target.value)}
+                  placeholder="Only needed if the backend has no key configured"
+                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 px-4 py-4 text-sm font-semibold text-navy-800 hover:bg-slate-50 dark:border-slate-700 dark:text-sky-300 dark:hover:bg-slate-800/50">
+                {processingDocument ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Upload className="h-4 w-4" />
+                )}
+                {processingDocument ? 'Processing PDF…' : 'Choose daily news PDF'}
+                <input
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  onChange={handleImportPdf}
+                  disabled={processingDocument || mode !== 'firebase'}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              PDF only, maximum 8 MB. Check AI-extracted names, dates, and figures before publishing.
+            </p>
+          </div>
+
+          {documentDrafts.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                  {documentDrafts.length} draft(s) from {documentName}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm('Discard all remaining document drafts?')) {
+                      setDocumentDrafts([]);
+                      setDocumentName('');
+                    }
+                  }}
+                  className="rounded border border-rose-200 px-2.5 py-1 text-xs text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300"
+                >
+                  Discard all drafts
+                </button>
+              </div>
+              {documentDrafts.map(({ id, article }) => (
+                <article key={id} className="ab-card space-y-3 p-4">
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <label className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                      Headline
+                      <input
+                        value={article.title}
+                        onChange={(event) => updateDocumentDraft(id, { title: event.target.value })}
+                        className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </label>
+                    <label className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                      Category
+                      <select
+                        value={article.category}
+                        onChange={(event) =>
+                          updateDocumentDraft(id, {
+                            category: event.target.value as CurrentAffairsCategory,
+                          })
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        {CURRENT_AFFAIRS_CATEGORIES.map((category) => (
+                          <option key={category} value={category}>
+                            {category}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <div className="grid gap-3 md:grid-cols-3">
+                    <label className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                      Subcategory
+                      <input
+                        value={article.subcategory}
+                        onChange={(event) =>
+                          updateDocumentDraft(id, { subcategory: event.target.value })
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </label>
+                    <label className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                      Exam relevance
+                      <select
+                        value={article.examRelevance}
+                        onChange={(event) =>
+                          updateDocumentDraft(id, {
+                            examRelevance: event.target.value as ExamRelevance,
+                          })
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      >
+                        <option value="Both">Both</option>
+                        <option value="AFCAT">AFCAT</option>
+                        <option value="CDS">CDS</option>
+                      </select>
+                    </label>
+                    <label className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                      Publication date
+                      <input
+                        type="date"
+                        value={article.publicationDate}
+                        onChange={(event) =>
+                          updateDocumentDraft(id, { publicationDate: event.target.value })
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </label>
+                  </div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
+                    Why in the news?
+                    <textarea
+                      rows={2}
+                      value={article.whyInNews}
+                      onChange={(event) =>
+                        updateDocumentDraft(id, { whyInNews: event.target.value })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </label>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
+                    Summary
+                    <textarea
+                      rows={3}
+                      value={article.summary}
+                      onChange={(event) => updateDocumentDraft(id, { summary: event.target.value })}
+                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </label>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-200">
+                    Key highlights (one per line)
+                    <textarea
+                      rows={4}
+                      value={article.keyHighlights.join('\n')}
+                      onChange={(event) =>
+                        updateDocumentDraft(id, {
+                          keyHighlights: event.target.value
+                            .split('\n')
+                            .map((line) => line.trim())
+                            .filter(Boolean),
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </label>
+                  <details className="text-xs">
+                    <summary className="cursor-pointer font-semibold text-navy-800 dark:text-sky-300">
+                      Review facts and background
+                    </summary>
+                    <label className="mt-3 block font-medium text-slate-700 dark:text-slate-200">
+                      Important facts (one “label: value” per line)
+                      <textarea
+                        rows={4}
+                        value={article.importantFacts.map((fact) => `${fact.label}: ${fact.value}`).join('\n')}
+                        onChange={(event) =>
+                          updateDocumentDraft(id, {
+                            importantFacts: event.target.value
+                              .split('\n')
+                              .map((line) => line.trim())
+                              .filter(Boolean)
+                              .map((line) => {
+                                const separator = line.indexOf(':');
+                                return separator < 0
+                                  ? { label: 'Fact', value: line }
+                                  : {
+                                      label: line.slice(0, separator).trim(),
+                                      value: line.slice(separator + 1).trim(),
+                                    };
+                              }),
+                          })
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </label>
+                    <label className="mt-3 block font-medium text-slate-700 dark:text-slate-200">
+                      Related static GK (one per line)
+                      <textarea
+                        rows={3}
+                        value={article.relatedStaticGK.map((item) => item.text).join('\n')}
+                        onChange={(event) =>
+                          updateDocumentDraft(id, {
+                            relatedStaticGK: event.target.value
+                              .split('\n')
+                              .map((line) => line.trim())
+                              .filter(Boolean)
+                              .map((text) => ({ text, needsVerification: true })),
+                          })
+                        }
+                        className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
+                      />
+                    </label>
+                    {article.uncertaintyFlags.length > 0 && (
+                      <p className="mt-3 rounded bg-amber-50 p-2 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                        AI checks needed: {article.uncertaintyFlags.join(' · ')}
+                      </p>
+                    )}
+                  </details>
+                  <div className="flex justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setDocumentDrafts((drafts) => drafts.filter((item) => item.id !== id))}
+                      className="rounded border border-slate-200 px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                    >
+                      Discard
+                    </button>
+                    <button
+                      type="button"
+                      disabled={publishingDocumentDraftId === id}
+                      onClick={() => handlePublishDocumentDraft(id)}
+                      className="rounded-lg bg-navy-900 px-4 py-2 text-xs font-semibold text-white hover:bg-navy-700 disabled:opacity-50"
+                    >
+                      {publishingDocumentDraftId === id ? 'Publishing…' : 'Publish this news'}
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* TAB: Verification Queue */}
       {tab === 'queue' && (

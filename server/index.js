@@ -8,7 +8,9 @@ import {
   getGeminiModelName,
   isGeminiConfigured,
   processArticleWithGemini,
+  processNewsPdfWithGemini,
 } from './geminiProcessor.js';
+import { verifyNewsImportAdmin } from './firebaseAdminAuth.js';
 
 const app = express();
 const PORT = Number(process.env.PORT || 3001);
@@ -28,11 +30,9 @@ app.use(
       return callback(new Error('Origin not allowed by CORS policy.'));
     },
     methods: ['GET', 'POST'],
-    allowedHeaders: ['Content-Type', 'x-gemini-api-key'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-gemini-api-key'],
   })
 );
-app.use(express.json({ limit: '64kb' }));
-
 // Global basic rate limiter
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -41,8 +41,6 @@ const apiLimiter = rateLimit({
   legacyHeaders: false,
   message: { success: false, code: 'RATE_LIMITED', error: 'Too many requests. Please slow down.' },
 });
-app.use('/api', apiLimiter);
-
 // Stricter rate limit for AI processing & external URL fetching
 const aiLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 hour
@@ -55,6 +53,11 @@ const aiLimiter = rateLimit({
     error: 'Hourly AI extraction limit reached (20 requests/hour). Please try again later.',
   },
 });
+
+app.use('/api', apiLimiter);
+app.use('/api/process-news-pdf', aiLimiter);
+app.use('/api/process-news-pdf', express.json({ limit: '12mb' }));
+app.use(express.json({ limit: '64kb' }));
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -166,6 +169,105 @@ app.post('/api/extract-and-process', aiLimiter, async (req, res) => {
       extractedMeta,
       code,
       error: err?.message || 'AI processing failed.',
+    });
+  }
+});
+
+app.post('/api/process-news-pdf', async (req, res) => {
+  const authorization = req.get('authorization') || '';
+  const tokenMatch = authorization.match(/^Bearer\s+(.+)$/i);
+  if (!tokenMatch) {
+    return res.status(401).json({
+      success: false,
+      code: 'AUTH_REQUIRED',
+      error: 'Sign in with an administrator account to import a PDF.',
+    });
+  }
+
+  try {
+    const isAdmin = await verifyNewsImportAdmin(tokenMatch[1]);
+    if (!isAdmin) {
+      return res.status(403).json({
+        success: false,
+        code: 'ADMIN_ACCESS_REQUIRED',
+        error: 'Only administrators can process news documents.',
+      });
+    }
+  } catch (err) {
+    if (typeof err?.code === 'string' && err.code.startsWith('auth/')) {
+      return res.status(401).json({
+        success: false,
+        code: 'INVALID_AUTH',
+        error: 'Your sign-in has expired. Sign in again and retry.',
+      });
+    }
+    console.error('News document admin authentication failed:', err);
+    return res.status(503).json({
+      success: false,
+      code: 'ADMIN_AUTH_UNAVAILABLE',
+      error: 'Admin verification is unavailable. Check the backend Firebase credentials and project configuration.',
+    });
+  }
+
+  const { pdfBase64 } = req.body || {};
+  if (typeof pdfBase64 !== 'string' || pdfBase64.length === 0 || pdfBase64.length > 11_200_000) {
+    return res.status(400).json({
+      success: false,
+      code: 'INVALID_PDF',
+      error: 'Upload a PDF smaller than 8 MB.',
+    });
+  }
+
+  const pdfBytes = Buffer.from(pdfBase64, 'base64');
+  if (
+    pdfBytes.length === 0 ||
+    pdfBytes.length > 8 * 1024 * 1024 ||
+    pdfBytes.toString('base64').replace(/=+$/, '') !== pdfBase64.replace(/=+$/, '') ||
+    pdfBytes.subarray(0, 5).toString('ascii') !== '%PDF-'
+  ) {
+    return res.status(400).json({
+      success: false,
+      code: 'INVALID_PDF',
+      error: 'The uploaded file is not a valid PDF under 8 MB.',
+    });
+  }
+
+  const userApiKeyRaw = req.get('x-gemini-api-key');
+  const userApiKey = typeof userApiKeyRaw === 'string' ? userApiKeyRaw.trim() : '';
+  if (userApiKey && (userApiKey.length < 15 || userApiKey.length > 256 || /\s/.test(userApiKey))) {
+    return res.status(400).json({
+      success: false,
+      code: 'INVALID_API_KEY',
+      error: 'The provided Gemini API key format looks invalid.',
+    });
+  }
+  if (!userApiKey && !isGeminiConfigured()) {
+    return res.status(400).json({
+      success: false,
+      code: 'GEMINI_KEY_REQUIRED',
+      error: 'Configure GEMINI_API_KEY on the backend or enter your Gemini API key.',
+    });
+  }
+
+  try {
+    const { articles, aiModel } = await processNewsPdfWithGemini(pdfBase64, {
+      apiKey: userApiKey,
+    });
+    return res.json({ success: true, articles, aiModel });
+  } catch (err) {
+    const code = err?.code || 'AI_PROCESSING_FAILED';
+    const status =
+      code === 'GEMINI_KEY_REQUIRED' || code === 'INVALID_API_KEY'
+        ? 401
+        : code === 'GEMINI_NOT_CONFIGURED'
+          ? 503
+          : code === 'AI_QUOTA_EXCEEDED'
+            ? 429
+            : 502;
+    return res.status(status).json({
+      success: false,
+      code,
+      error: err?.message || 'Unable to process the PDF.',
     });
   }
 });

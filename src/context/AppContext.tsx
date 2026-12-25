@@ -142,6 +142,7 @@ interface AppContextValue {
   rejectSubmission: (submissionId: string, reason: string) => Promise<void>;
   requestChangesSubmission: (submissionId: string, note: string) => Promise<void>;
   updatePublishedArticle: (articleId: string, patch: Partial<PublishedArticle>) => Promise<void>;
+  publishArticleFromDocument: (article: ArticleStructuredContent) => Promise<void>;
   unpublishArticle: (articleId: string, reason: string) => Promise<void>;
 
   // Static GK
@@ -668,7 +669,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         contributorId: target.contributorId,
         contributorName: target.contributorName,
         verificationStatus: 'Approved',
-        verifiedBy: currentUser.displayName,
+        verifiedBy: currentUser.displayName || currentUser.email || 'Admin',
         verifiedAt: now,
         createdAt: now,
         updatedAt: now,
@@ -842,6 +843,50 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       notify('Published article updated.', 'success');
     },
     [mode, currentUser, isAdmin, articles, logModeration, notify]
+  );
+
+  const publishArticleFromDocument = useCallback(
+    async (article: ArticleStructuredContent) => {
+      if (!currentUser || !isAdmin) throw new Error('Admin access required.');
+      const now = new Date().toISOString();
+      const articleId = generateId('art');
+      const publishedArticle: PublishedArticle = {
+        ...article,
+        id: articleId,
+        sourceUrl: '',
+        normalizedUrl: '',
+        sourceDomain: 'Admin document',
+        contributorId: currentUser.uid,
+        contributorName: currentUser.displayName || currentUser.email || 'Admin',
+        verificationStatus: 'Approved',
+        verifiedBy: currentUser.displayName || currentUser.email || 'Admin',
+        verifiedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      if (mode === 'firebase' && db) {
+        await setDoc(doc(db, 'published_articles', articleId), publishedArticle);
+      } else {
+        setArticles((prev) => {
+          const next = [publishedArticle, ...prev].sort((a, b) =>
+            b.publicationDate.localeCompare(a.publicationDate)
+          );
+          saveLocal(STORAGE_KEYS.articles, next, bcRef.current);
+          return next;
+        });
+      }
+
+      await logModeration({
+        action: 'create_article_from_document',
+        targetType: 'article',
+        targetId: articleId,
+        targetTitle: article.title,
+        reason: 'Published from an admin-imported PDF document.',
+      });
+      notify('News article published.', 'success');
+    },
+    [mode, currentUser, isAdmin, logModeration, notify]
   );
 
   const unpublishArticle = useCallback(
@@ -1205,6 +1250,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       rejectSubmission,
       requestChangesSubmission,
       updatePublishedArticle,
+      publishArticleFromDocument,
       unpublishArticle,
       saveStaticGKTopic,
       deleteStaticGKTopic,
@@ -1247,6 +1293,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       rejectSubmission,
       requestChangesSubmission,
       updatePublishedArticle,
+      publishArticleFromDocument,
       unpublishArticle,
       saveStaticGKTopic,
       deleteStaticGKTopic,

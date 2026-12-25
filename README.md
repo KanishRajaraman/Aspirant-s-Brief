@@ -13,7 +13,7 @@ A minimal, responsive, community-driven Current Affairs and Static GK platform b
 - **Today's Important Current Affairs & Archive** with all 16 categories, Exam relevance (`AFCAT` / `CDS` / `Both`), Date / Month / Year filters, and monthly archive counts.
 - **Standardised Article Detail Format**: Title, Category, Publication & Event dates, *Why in News?*, Summary, Key Highlights, Important Facts & Figures table, clearly separated Related Static GK (with `Verify GK` flags), Source link, Contributor, Administrator verification badge, and interactive flashcards.
 - **AI-Powered URL Contribution**: Users submit only a news article URL. The Node.js backend performs SSRF-safe fetching, HTML boilerplate stripping (`@mozilla/readability` + `jsdom`), paywall/access-restriction detection, duplicate URL normalization & title similarity checks, and structured JSON extraction using the official **Google Gemini API (`@google/genai`, `gemini-4-hydrogen`)** with Zod schema validation.
-- **Admin Verification Dashboard**: Protected by role checks (UI + Firestore Security Rules). Includes Overview KPIs, Verification Queue (inline article & flashcard editing, duplicate warnings, AI uncertainty flags, Approve & Publish live, Reject with reason, Request Changes), Published Articles manager, Static GK manager, Flashcards manager, Categories manager, User Role manager, and Moderation Logs audit trail.
+- **Admin Verification Dashboard**: Protected by role checks (UI + Firestore Security Rules). Includes Overview KPIs, Verification Queue (inline article & flashcard editing, duplicate warnings, AI uncertainty flags, Approve & Publish live, Reject with reason, Request Changes), admin-only PDF news import (AI-generated, editable drafts published individually), Published Articles manager, Static GK manager, Flashcards manager, Categories manager, User Role manager, and Moderation Logs audit trail.
 - **Flashcards System**: Click or `Space` to flip, `←`/`→` navigate, Shuffle, filter by category/exam/month/year/status, Learned / Needs Revision tracking, bookmarking, and progress bar.
 - **Static GK Repository**: All 14 core subjects with subtopics, study notes, important facts, linked current affairs, and revision flashcards.
 - **Global Search & Bookmarks**: Search titles, keywords, organisations, personalities, countries, Static GK, and flashcards. Save Current Affairs, Static GK, and Flashcards.
@@ -40,6 +40,12 @@ Optionally, you can also set a default fallback key on the backend (never prefix
 GEMINI_API_KEY=your_gemini_api_key_here
 GEMINI_MODEL=gemini-4-hydrogen
 ```
+
+### Admin PDF news import
+
+The Admin Dashboard's **Import PDF** tab accepts daily news PDFs up to 8 MB. Gemini extracts separate news items into editable drafts; an administrator must review and publish each draft. The PDF is sent to the backend for processing and is not stored by the application.
+
+The backend verifies the Firebase ID token and checks the user's `users/{uid}.role` or `admin` custom claim before processing the file. Configure Application Default Credentials for the backend service account (with permission to read the Firestore users collection) and set `FIREBASE_PROJECT_ID` when it cannot be inferred. For local development, set `GOOGLE_APPLICATION_CREDENTIALS` to a service-account JSON file kept outside version control. The feature is unavailable in Local Sample Mode because its demo identities cannot be securely verified by the backend.
 
 ### 3. Run frontend + backend extraction API together
 ```bash
