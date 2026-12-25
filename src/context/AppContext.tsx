@@ -1363,13 +1363,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           updatedAt: serverTimestamp(),
         });
       } else {
-        setUserNewsCollections((prev) => {
-          const next = existing
-            ? prev.map((item) => (item.id === id ? group : item))
-            : [group, ...prev];
-          saveLocal(STORAGE_KEYS.userNewsCollections, next, bcRef.current);
-          return next;
-        });
+        const next = existing
+          ? userNewsCollections.map((item) => (item.id === id ? group : item))
+          : [group, ...userNewsCollections];
+        saveLocal(STORAGE_KEYS.userNewsCollections, next, bcRef.current);
+        setUserNewsCollections(next);
       }
       notify(existing ? 'News group renamed.' : 'News group created.', 'success');
       return id;
@@ -1430,9 +1428,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         (item) => item.id === collectionId && item.ownerId === currentUser.uid
       );
       if (!ownsGroupInState) {
-        if (mode !== 'firebase' || !db) throw new Error('News group not found.');
-        const groupSnapshot = await getDoc(doc(db, 'user_news_collections', collectionId));
-        if (!groupSnapshot.exists() || groupSnapshot.data().ownerId !== currentUser.uid) {
+        if (mode === 'firebase' && db) {
+          const groupSnapshot = await getDoc(doc(db, 'user_news_collections', collectionId));
+          if (!groupSnapshot.exists() || groupSnapshot.data().ownerId !== currentUser.uid) {
+            throw new Error('News group not found.');
+          }
+        } else if (
+          !loadLocal<UserNewsCollection[]>(STORAGE_KEYS.userNewsCollections, []).some(
+            (item) => item.id === collectionId && item.ownerId === currentUser.uid
+          )
+        ) {
           throw new Error('News group not found.');
         }
       }
