@@ -30,7 +30,12 @@ app.use(
       return callback(new Error('Origin not allowed by CORS policy.'));
     },
     methods: ['GET', 'POST'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-gemini-api-key'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'x-firebase-api-key',
+      'x-gemini-api-key',
+    ],
   })
 );
 // Global basic rate limiter
@@ -185,7 +190,10 @@ app.post('/api/process-news-pdf', async (req, res) => {
   }
 
   try {
-    const isAdmin = await verifyNewsImportAdmin(tokenMatch[1]);
+    const isAdmin = await verifyNewsImportAdmin(
+      tokenMatch[1],
+      req.get('x-firebase-api-key') || ''
+    );
     if (!isAdmin) {
       return res.status(403).json({
         success: false,
@@ -194,11 +202,18 @@ app.post('/api/process-news-pdf', async (req, res) => {
       });
     }
   } catch (err) {
-    if (typeof err?.code === 'string' && err.code.startsWith('auth/')) {
+    if (err?.code === 'auth/invalid-id-token') {
       return res.status(401).json({
         success: false,
         code: 'INVALID_AUTH',
         error: 'Your sign-in has expired. Sign in again and retry.',
+      });
+    }
+    if (err?.code === 'admin-auth/configuration') {
+      return res.status(503).json({
+        success: false,
+        code: 'ADMIN_AUTH_UNAVAILABLE',
+        error: 'Firebase web configuration is missing from this request.',
       });
     }
     console.error('News document admin authentication failed:', err);

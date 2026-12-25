@@ -99,6 +99,11 @@ export async function processNewsPdf(
     'Content-Type': 'application/json',
     Authorization: `Bearer ${await firebaseUser.getIdToken()}`,
   };
+  const firebaseApiKey = auth?.app.options.apiKey;
+  if (!firebaseApiKey) {
+    throw new Error('Firebase web API configuration is missing.');
+  }
+  headers['x-firebase-api-key'] = firebaseApiKey;
   if (userGeminiApiKey?.trim()) {
     headers['x-gemini-api-key'] = userGeminiApiKey.trim();
   }

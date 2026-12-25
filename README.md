@@ -45,7 +45,7 @@ GEMINI_MODEL=gemini-4-hydrogen
 
 The Admin Dashboard's **Import PDF** tab accepts daily news PDFs up to 8 MB. Gemini extracts separate news items into editable drafts; an administrator must review and publish each draft. The PDF is sent to the backend for processing and is not stored by the application.
 
-The backend verifies the Firebase ID token and checks the user's `users/{uid}.role` or `admin` custom claim before processing the file. Configure Application Default Credentials for the backend service account (with permission to read the Firestore users collection) and set `FIREBASE_PROJECT_ID` when it cannot be inferred. For local development, set `GOOGLE_APPLICATION_CREDENTIALS` to a service-account JSON file kept outside version control. The feature is unavailable in Local Sample Mode because its demo identities cannot be securely verified by the backend.
+The backend verifies the Firebase ID token through Firebase Authentication and checks the user's `users/{uid}.role` or `admin` custom claim before processing the file. This check uses the signed-in user's Firestore access and existing security rules; no service-account credentials are required. Set `FIREBASE_PROJECT_ID` if the backend serves a different Firebase project. The feature is unavailable in Local Sample Mode because its demo identities cannot be securely verified by the backend.
 
 ### 3. Run frontend + backend extraction API together
 ```bash
