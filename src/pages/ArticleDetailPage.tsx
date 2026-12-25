@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -8,7 +8,9 @@ import {
   Calendar,
   CheckCircle2,
   ExternalLink,
+  FolderPlus,
   Link2,
+  Plus,
   Printer,
   ShieldCheck,
   User,
@@ -20,8 +22,24 @@ import { FlashcardView } from '../components/FlashcardView';
 
 export function ArticleDetailPage() {
   const { id } = useParams<{ id: string }>();
-  const { articles, flashcards, staticGkTopics, isBookmarked, toggleBookmark, notify } = useApp();
+  const {
+    currentUser,
+    articles,
+    flashcards,
+    staticGkTopics,
+    userNewsCollections,
+    userNewsCollectionItems,
+    saveUserNewsCollection,
+    setNewsCollectionArticle,
+    isBookmarked,
+    toggleBookmark,
+    notify,
+  } = useApp();
   const [flippedIds, setFlippedIds] = useState<Record<string, boolean>>({});
+  const [selectedNewsGroupId, setSelectedNewsGroupId] = useState('');
+  const [newNewsGroupName, setNewNewsGroupName] = useState('');
+  const [showNewNewsGroup, setShowNewNewsGroup] = useState(false);
+  const [updatingNewsGroup, setUpdatingNewsGroup] = useState(false);
 
   const article = useMemo(() => articles.find((a) => a.id === id), [articles, id]);
 
@@ -36,6 +54,26 @@ export function ArticleDetailPage() {
       (t) => t.isPublished && article.relatedStaticGKIds?.includes(t.id)
     );
   }, [article, staticGkTopics]);
+
+  const myNewsGroups = useMemo(
+    () =>
+      currentUser
+        ? userNewsCollections.filter((group) => group.ownerId === currentUser.uid)
+        : [],
+    [currentUser, userNewsCollections]
+  );
+  const isArticleInSelectedGroup = userNewsCollectionItems.some(
+    (item) =>
+      item.ownerId === currentUser?.uid &&
+      item.collectionId === selectedNewsGroupId &&
+      item.articleId === article?.id
+  );
+
+  useEffect(() => {
+    if (!myNewsGroups.some((group) => group.id === selectedNewsGroupId)) {
+      setSelectedNewsGroupId(myNewsGroups[0]?.id || '');
+    }
+  }, [myNewsGroups, selectedNewsGroupId]);
 
   if (!article) {
     return (
@@ -65,6 +103,36 @@ export function ArticleDetailPage() {
       notify('Article link copied to clipboard.', 'success');
     } catch {
       notify('Could not copy link automatically.', 'info');
+    }
+  };
+
+  const handleCreateNewsGroup = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!article) return;
+    try {
+      const collectionId = await saveUserNewsCollection(newNewsGroupName);
+      setSelectedNewsGroupId(collectionId);
+      setNewNewsGroupName('');
+      setShowNewNewsGroup(false);
+      await setNewsCollectionArticle(collectionId, article.id, true);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not create this news group.', 'error');
+    }
+  };
+
+  const handleToggleNewsGroupArticle = async () => {
+    if (updatingNewsGroup || !selectedNewsGroupId) return;
+    setUpdatingNewsGroup(true);
+    try {
+      await setNewsCollectionArticle(
+        selectedNewsGroupId,
+        article.id,
+        !isArticleInSelectedGroup
+      );
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not update this group.', 'error');
+    } finally {
+      setUpdatingNewsGroup(false);
     }
   };
 
@@ -109,6 +177,81 @@ export function ArticleDetailPage() {
           </button>
         </div>
       </div>
+
+      <section className="no-print ab-card flex flex-wrap items-center gap-2 p-3">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200">
+          <FolderPlus className="h-4 w-4 text-navy-700 dark:text-sky-400" />
+          Add to News Group
+        </span>
+        {currentUser ? (
+          <>
+            {myNewsGroups.length > 0 && (
+              <>
+                <select
+                  value={selectedNewsGroupId}
+                  onChange={(event) => setSelectedNewsGroupId(event.target.value)}
+                  aria-label="Select a news group"
+                  className="min-w-[150px] rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                >
+                  {myNewsGroups.map((group) => (
+                    <option key={group.id} value={group.id}>
+                      {group.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleToggleNewsGroupArticle}
+                  disabled={updatingNewsGroup}
+                  className="rounded-lg bg-navy-900 px-3 py-2 text-xs font-semibold text-white hover:bg-navy-700 disabled:opacity-50 dark:bg-navy-600"
+                >
+                  {updatingNewsGroup
+                    ? 'Saving…'
+                    : isArticleInSelectedGroup
+                      ? 'Remove from Group'
+                      : 'Add Article'}
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowNewNewsGroup((shown) => !shown)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+            >
+              <Plus className="h-3.5 w-3.5" /> New Group
+            </button>
+            <Link
+              to="/bookmarks?tab=news_groups"
+              className="text-xs font-semibold text-navy-800 hover:underline dark:text-sky-300"
+            >
+              Manage Groups
+            </Link>
+            {showNewNewsGroup && (
+              <form onSubmit={handleCreateNewsGroup} className="flex min-w-[240px] flex-1 gap-2">
+                <input
+                  value={newNewsGroupName}
+                  onChange={(event) => setNewNewsGroupName(event.target.value)}
+                  maxLength={60}
+                  required
+                  aria-label="New news group name"
+                  placeholder="Name your group"
+                  className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-navy-900 px-3 py-2 text-xs font-semibold text-white dark:bg-navy-600"
+                >
+                  Create &amp; Add
+                </button>
+              </form>
+            )}
+          </>
+        ) : (
+          <Link to="/auth" className="text-xs font-semibold text-navy-800 hover:underline dark:text-sky-300">
+            Sign in to organize news privately
+          </Link>
+        )}
+      </section>
 
       {/* Main Structured Article */}
       <article className="ab-card overflow-hidden">

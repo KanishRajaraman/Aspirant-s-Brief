@@ -3,13 +3,24 @@ import { ChevronLeft, ChevronRight, Shuffle } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { MONTH_NAMES } from '../lib/constants';
 import { FlashcardView } from '../components/FlashcardView';
+import { PersonalFlashcardsPanel } from '../components/PersonalFlashcardsPanel';
 import type { ExamRelevance } from '../types';
 
 export function FlashcardsPage() {
-  const { flashcards, getFlashcardStatus, isBookmarked } = useApp();
+  const {
+    currentUser,
+    flashcards,
+    userFlashcards,
+    getFlashcardStatus,
+    isBookmarked,
+  } = useApp();
 
   const publishedCards = useMemo(() => flashcards.filter((f) => f.isPublished), [flashcards]);
+  const personalCardCount = userFlashcards.filter(
+    (card) => card.ownerId === currentUser?.uid
+  ).length;
 
+  const [tab, setTab] = useState<'shared' | 'personal'>('shared');
   const [category, setCategory] = useState('All');
   const [exam, setExam] = useState<'All' | ExamRelevance>('All');
   const [month, setMonth] = useState('');
@@ -96,10 +107,16 @@ export function FlashcardsPage() {
   // Keyboard navigation
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (tab !== 'shared') return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.key === 'ArrowRight') goNext();
-      else if (e.key === 'ArrowLeft') goPrev();
+      if (e.key === 'ArrowRight' && filtered.length > 0) {
+        setFlipped(false);
+        setIndex((i) => (i + 1) % filtered.length);
+      } else if (e.key === 'ArrowLeft' && filtered.length > 0) {
+        setFlipped(false);
+        setIndex((i) => (i - 1 + filtered.length) % filtered.length);
+      }
       else if (e.key === ' ') {
         e.preventDefault();
         setFlipped((v) => !v);
@@ -107,7 +124,7 @@ export function FlashcardsPage() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [tab, filtered.length]);
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -120,20 +137,51 @@ export function FlashcardsPage() {
             Revision Flashcards
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-            Verified question-and-answer cards generated from approved Current Affairs and Static GK.
+            {tab === 'shared'
+              ? 'Verified question-and-answer cards generated from approved Current Affairs and Static GK.'
+              : 'Create your own flashcards and organize them into private decks.'}
           </p>
         </div>
 
-        <button
+        {tab === 'shared' && <button
           type="button"
           onClick={handleShuffle}
           disabled={filtered.length < 2}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
         >
           <Shuffle className="h-3.5 w-3.5" /> Shuffle Deck
+        </button>}
+      </div>
+
+      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2 dark:border-slate-800">
+        <button
+          type="button"
+          onClick={() => setTab('shared')}
+          className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold ${
+            tab === 'shared'
+              ? 'bg-navy-900 text-white dark:bg-navy-600'
+              : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+          }`}
+        >
+          Shared Flashcards ({publishedCards.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('personal')}
+          className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold ${
+            tab === 'personal'
+              ? 'bg-navy-900 text-white dark:bg-navy-600'
+              : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+          }`}
+        >
+          My Flashcards ({personalCardCount})
         </button>
       </div>
 
+      {tab === 'personal' ? (
+        <PersonalFlashcardsPanel />
+      ) : (
+        <>
       {/* Filters */}
       <div className="ab-card grid grid-cols-2 gap-2.5 p-4 sm:grid-cols-3 lg:grid-cols-5">
         <select
@@ -268,6 +316,8 @@ export function FlashcardsPage() {
             </button>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

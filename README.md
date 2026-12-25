@@ -14,9 +14,9 @@ A minimal, responsive, community-driven Current Affairs and Static GK platform b
 - **Standardised Article Detail Format**: Title, Category, Publication & Event dates, *Why in News?*, Summary, Key Highlights, Important Facts & Figures table, clearly separated Related Static GK (with `Verify GK` flags), Source link, Contributor, Administrator verification badge, and interactive flashcards.
 - **AI-Powered URL Contribution**: Users submit only a news article URL. The Node.js backend performs SSRF-safe fetching, HTML boilerplate stripping (`@mozilla/readability` + `jsdom`), paywall/access-restriction detection, duplicate URL normalization & title similarity checks, and structured JSON extraction using the official **Google Gemini API (`@google/genai`, `gemini-4-hydrogen`)** with Zod schema validation.
 - **Admin Verification Dashboard**: Protected by role checks (UI + Firestore Security Rules). Includes Overview KPIs, Verification Queue (inline article & flashcard editing, duplicate warnings, AI uncertainty flags, Approve & Publish live, Reject with reason, Request Changes), admin-only PDF news import (AI-generated, editable drafts published individually), Published Articles manager, Static GK manager, Flashcards manager, Categories manager, User Role manager, and Moderation Logs audit trail.
-- **Flashcards System**: Click or `Space` to flip, `←`/`→` navigate, Shuffle, filter by category/exam/month/year/status, Learned / Needs Revision tracking, bookmarking, and progress bar.
+- **Flashcards System**: Click or `Space` to flip, `←`/`→` navigate, Shuffle, filter by category/exam/month/year/status, Learned / Needs Revision tracking, bookmarking, and progress bar. Signed-in users can create, edit, and group their own private flashcards into named decks.
 - **Static GK Repository**: All 14 core subjects with subtopics, study notes, important facts, linked current affairs, and revision flashcards.
-- **Global Search & Bookmarks**: Search titles, keywords, organisations, personalities, countries, Static GK, and flashcards. Save Current Affairs, Static GK, and Flashcards.
+- **Global Search & Bookmarks**: Search titles, keywords, organisations, personalities, countries, Static GK, and flashcards. Save Current Affairs, Static GK, and Flashcards. Create private news groups and organize published articles from each article page.
 - **Real-Time Updates**: Uses Firestore `onSnapshot` listeners in Firebase Mode, and `BroadcastChannel` + `localStorage` cross-tab sync in Local Sample Mode.
 
 ---
@@ -89,6 +89,10 @@ npm run dev:server   # Express AI & article extractor API
 - `published_articles`
 - `static_gk_topics`
 - `flashcards`
+- `user_flashcard_decks`
+- `user_flashcards`
+- `user_news_collections`
+- `user_news_collection_items`
 - `bookmarks`
 - `flashcard_progress`
 - `categories`
@@ -116,7 +120,7 @@ For security, users cannot self-promote to `admin` (`firestore.rules` strictly b
 - **Prompt Injection Defense**: Extracted web text is wrapped inside `<UNTRUSTED_ARTICLE_TEXT>` delimiters with explicit system instructions treating it strictly as untrusted data.
 - **Structured Output Validation**: Gemini JSON responses are strictly validated with `zod` on the backend before returning to the preview UI.
 - **Rate Limiting**: Express rate limiting (`20 AI extractions/hour/IP` and `60 API reqs/min/IP`) protects API quotas.
-- **Firestore Security Rules (`firestore.rules`)**: Enforces public-read/admin-write on published content & flashcards, owner-only bookmarks/progress, contributor-only submission creation with status locked to `Pending Verification`, and append-only `moderation_logs`.
+- **Firestore Security Rules (`firestore.rules`)**: Enforces public-read/admin-write on published content & flashcards, owner-only bookmarks/progress and private user-created flashcards/news groups, contributor-only submission creation with status locked to `Pending Verification`, and append-only `moderation_logs`.
 
 ---
 

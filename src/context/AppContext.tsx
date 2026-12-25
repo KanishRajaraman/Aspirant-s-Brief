@@ -17,10 +17,12 @@ import {
   onSnapshot,
   orderBy,
   query,
+  serverTimestamp,
   setDoc,
   updateDoc,
   where,
   writeBatch,
+  getDocs,
 } from 'firebase/firestore';
 import { auth, db, isFirebaseEnabled } from '../services/firebase';
 import type {
@@ -38,6 +40,10 @@ import type {
   StaticGKTopic,
   UserProfile,
   UserRole,
+  UserFlashcard,
+  UserFlashcardDeck,
+  UserNewsCollection,
+  UserNewsCollectionItem,
 } from '../types';
 import { DEFAULT_CATEGORIES_META } from '../lib/constants';
 import {
@@ -55,6 +61,10 @@ const STORAGE_KEYS = {
   submissions: 'ab_local_submissions_v1',
   staticGk: 'ab_local_static_gk_v1',
   flashcards: 'ab_local_flashcards_v1',
+  userFlashcardDecks: 'ab_local_user_flashcard_decks_v1',
+  userFlashcards: 'ab_local_user_flashcards_v1',
+  userNewsCollections: 'ab_local_user_news_collections_v1',
+  userNewsCollectionItems: 'ab_local_user_news_collection_items_v1',
   bookmarks: 'ab_local_bookmarks_v1',
   progress: 'ab_local_progress_v1',
   categories: 'ab_local_categories_v1',
@@ -100,6 +110,10 @@ interface AppContextValue {
   submissions: NewsSubmission[];
   staticGkTopics: StaticGKTopic[];
   flashcards: Flashcard[];
+  userFlashcardDecks: UserFlashcardDeck[];
+  userFlashcards: UserFlashcard[];
+  userNewsCollections: UserNewsCollection[];
+  userNewsCollectionItems: UserNewsCollectionItem[];
   bookmarks: BookmarkItem[];
   flashcardProgress: FlashcardProgressItem[];
   categories: CategoryMeta[];
@@ -152,6 +166,20 @@ interface AppContextValue {
   // Flashcards
   saveFlashcard: (card: Omit<Flashcard, 'id' | 'createdAt'>, existingId?: string) => Promise<void>;
   deleteFlashcard: (cardId: string) => Promise<void>;
+  saveUserFlashcardDeck: (name: string, existingId?: string) => Promise<string>;
+  deleteUserFlashcardDeck: (deckId: string) => Promise<void>;
+  saveUserFlashcard: (
+    card: Omit<UserFlashcard, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+    existingId?: string
+  ) => Promise<void>;
+  deleteUserFlashcard: (cardId: string) => Promise<void>;
+  saveUserNewsCollection: (name: string, existingId?: string) => Promise<string>;
+  deleteUserNewsCollection: (collectionId: string) => Promise<void>;
+  setNewsCollectionArticle: (
+    collectionId: string,
+    articleId: string,
+    included: boolean
+  ) => Promise<void>;
 
   // Categories & Users
   updateCategoryMeta: (category: CategoryMeta) => Promise<void>;
@@ -189,6 +217,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
   const [flashcards, setFlashcards] = useState<Flashcard[]>(() =>
     mode === 'local' ? loadLocal(STORAGE_KEYS.flashcards, SAMPLE_FLASHCARDS) : []
+  );
+  const [userFlashcardDecks, setUserFlashcardDecks] = useState<UserFlashcardDeck[]>(() =>
+    mode === 'local' ? loadLocal(STORAGE_KEYS.userFlashcardDecks, []) : []
+  );
+  const [userFlashcards, setUserFlashcards] = useState<UserFlashcard[]>(() =>
+    mode === 'local' ? loadLocal(STORAGE_KEYS.userFlashcards, []) : []
+  );
+  const [userNewsCollections, setUserNewsCollections] = useState<UserNewsCollection[]>(() =>
+    mode === 'local' ? loadLocal(STORAGE_KEYS.userNewsCollections, []) : []
+  );
+  const [userNewsCollectionItems, setUserNewsCollectionItems] = useState<UserNewsCollectionItem[]>(() =>
+    mode === 'local' ? loadLocal(STORAGE_KEYS.userNewsCollectionItems, []) : []
   );
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>(() =>
     mode === 'local' ? loadLocal(STORAGE_KEYS.bookmarks, []) : []
@@ -239,6 +279,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           break;
         case STORAGE_KEYS.flashcards:
           setFlashcards(loadLocal(STORAGE_KEYS.flashcards, SAMPLE_FLASHCARDS));
+          break;
+        case STORAGE_KEYS.userFlashcardDecks:
+          setUserFlashcardDecks(loadLocal(STORAGE_KEYS.userFlashcardDecks, []));
+          break;
+        case STORAGE_KEYS.userFlashcards:
+          setUserFlashcards(loadLocal(STORAGE_KEYS.userFlashcards, []));
+          break;
+        case STORAGE_KEYS.userNewsCollections:
+          setUserNewsCollections(loadLocal(STORAGE_KEYS.userNewsCollections, []));
+          break;
+        case STORAGE_KEYS.userNewsCollectionItems:
+          setUserNewsCollectionItems(loadLocal(STORAGE_KEYS.userNewsCollectionItems, []));
           break;
         case STORAGE_KEYS.bookmarks:
           setBookmarks(loadLocal(STORAGE_KEYS.bookmarks, []));
@@ -394,9 +446,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setSubmissions([]);
         setModerationLogs([]);
         setUsers([]);
+        setUserFlashcardDecks([]);
+        setUserFlashcards([]);
+        setUserNewsCollections([]);
+        setUserNewsCollectionItems([]);
       }
       return;
     }
+
+    setUserFlashcardDecks([]);
+    setUserFlashcards([]);
+    setUserNewsCollections([]);
+    setUserNewsCollectionItems([]);
 
     const unsubs: Array<() => void> = [];
 
@@ -414,6 +475,56 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setFlashcardProgress(
             snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FlashcardProgressItem, 'id'>) }))
           )
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'user_flashcard_decks'), where('ownerId', '==', currentUser.uid)),
+        (snap) =>
+          setUserFlashcardDecks(
+            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<UserFlashcardDeck, 'id'>) }))
+          ),
+        (err) => console.error('Personal flashcard decks listener error:', err)
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'user_flashcards'), where('ownerId', '==', currentUser.uid)),
+        (snap) =>
+          setUserFlashcards(
+            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<UserFlashcard, 'id'>) }))
+          ),
+        (err) => console.error('Personal flashcards listener error:', err)
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'user_news_collections'), where('ownerId', '==', currentUser.uid)),
+        (snap) =>
+          setUserNewsCollections(
+            snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<UserNewsCollection, 'id'>) }))
+          ),
+        (err) => console.error('Personal news collections listener error:', err)
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        query(
+          collection(db, 'user_news_collection_items'),
+          where('ownerId', '==', currentUser.uid)
+        ),
+        (snap) =>
+          setUserNewsCollectionItems(
+            snap.docs.map((d) => ({
+              id: d.id,
+              ...(d.data() as Omit<UserNewsCollectionItem, 'id'>),
+            }))
+          ),
+        (err) => console.error('Personal news collection items listener error:', err)
       )
     );
 
@@ -1037,6 +1148,354 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [mode, currentUser, isAdmin, flashcards, logModeration, notify]
   );
 
+  const saveUserFlashcardDeck = useCallback(
+    async (rawName: string, existingId?: string) => {
+      if (!currentUser) throw new Error('Please sign in to manage your flashcard decks.');
+      const name = rawName.trim();
+      if (!name || name.length > 60) throw new Error('Deck names must be 1 to 60 characters.');
+
+      const existing = existingId
+        ? userFlashcardDecks.find(
+            (deck) => deck.id === existingId && deck.ownerId === currentUser.uid
+          )
+        : undefined;
+      if (existingId && !existing) throw new Error('Flashcard deck not found.');
+
+      const id = existingId || generateId('deck');
+      const now = new Date().toISOString();
+      const deck: UserFlashcardDeck = {
+        id,
+        ownerId: currentUser.uid,
+        name,
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+      };
+
+      if (mode === 'firebase' && db) {
+        await setDoc(doc(db, 'user_flashcard_decks', id), {
+          ownerId: deck.ownerId,
+          name: deck.name,
+          createdAt: existing?.createdAt || serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        setUserFlashcardDecks((prev) => {
+          const next = existing
+            ? prev.map((item) => (item.id === id ? deck : item))
+            : [deck, ...prev];
+          saveLocal(STORAGE_KEYS.userFlashcardDecks, next, bcRef.current);
+          return next;
+        });
+      }
+
+      notify(existing ? 'Flashcard deck renamed.' : 'Flashcard deck created.', 'success');
+      return id;
+    },
+    [mode, currentUser, userFlashcardDecks, notify]
+  );
+
+  const deleteUserFlashcardDeck = useCallback(
+    async (deckId: string) => {
+      if (!currentUser) throw new Error('Please sign in to manage your flashcard decks.');
+      const deck = userFlashcardDecks.find(
+        (item) => item.id === deckId && item.ownerId === currentUser.uid
+      );
+      if (!deck) throw new Error('Flashcard deck not found.');
+
+      if (mode === 'firebase' && db) {
+        const cardsSnapshot = await getDocs(
+          query(collection(db, 'user_flashcards'), where('ownerId', '==', currentUser.uid))
+        );
+        const cardRefs = cardsSnapshot.docs
+          .filter((card) => card.data().deckId === deckId)
+          .map((card) => card.ref);
+        for (let offset = 0; offset < cardRefs.length; offset += 450) {
+          const batch = writeBatch(db);
+          cardRefs.slice(offset, offset + 450).forEach((ref) => batch.delete(ref));
+          await batch.commit();
+        }
+        await deleteDoc(doc(db, 'user_flashcard_decks', deckId));
+      } else {
+        setUserFlashcards((prev) => {
+          const next = prev.filter(
+            (card) => card.deckId !== deckId || card.ownerId !== currentUser.uid
+          );
+          saveLocal(STORAGE_KEYS.userFlashcards, next, bcRef.current);
+          return next;
+        });
+        setUserFlashcardDecks((prev) => {
+          const next = prev.filter(
+            (item) => item.id !== deckId || item.ownerId !== currentUser.uid
+          );
+          saveLocal(STORAGE_KEYS.userFlashcardDecks, next, bcRef.current);
+          return next;
+        });
+      }
+      notify('Flashcard deck and its cards deleted.', 'info');
+    },
+    [mode, currentUser, userFlashcardDecks, notify]
+  );
+
+  const saveUserFlashcard = useCallback(
+    async (
+      input: Omit<UserFlashcard, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>,
+      existingId?: string
+    ) => {
+      if (!currentUser) throw new Error('Please sign in to create personal flashcards.');
+      const ownsDeckInState = userFlashcardDecks.some(
+        (item) => item.id === input.deckId && item.ownerId === currentUser.uid
+      );
+      if (!ownsDeckInState) {
+        if (mode !== 'firebase' || !db) throw new Error('Choose one of your flashcard decks.');
+        const deckSnapshot = await getDoc(doc(db, 'user_flashcard_decks', input.deckId));
+        if (!deckSnapshot.exists() || deckSnapshot.data().ownerId !== currentUser.uid) {
+          throw new Error('Choose one of your flashcard decks.');
+        }
+      }
+
+      const question = input.question.trim();
+      const answer = input.answer.trim();
+      const category = input.category.trim();
+      if (!question || question.length > 500) {
+        throw new Error('Questions must be 1 to 500 characters.');
+      }
+      if (!answer || answer.length > 2000) {
+        throw new Error('Answers must be 1 to 2,000 characters.');
+      }
+      if (!category || category.length > 80) {
+        throw new Error('Category must be 1 to 80 characters.');
+      }
+
+      const existing = existingId
+        ? userFlashcards.find(
+            (card) => card.id === existingId && card.ownerId === currentUser.uid
+          )
+        : undefined;
+      if (existingId && !existing) throw new Error('Personal flashcard not found.');
+
+      const id = existingId || generateId('ucard');
+      const now = new Date().toISOString();
+      const card: UserFlashcard = {
+        id,
+        ownerId: currentUser.uid,
+        deckId: input.deckId,
+        question,
+        answer,
+        category,
+        examRelevance: input.examRelevance,
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+      };
+      if (mode === 'firebase' && db) {
+        await setDoc(doc(db, 'user_flashcards', id), {
+          ownerId: card.ownerId,
+          deckId: card.deckId,
+          question: card.question,
+          answer: card.answer,
+          category: card.category,
+          examRelevance: card.examRelevance,
+          createdAt: existing?.createdAt || serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        setUserFlashcards((prev) => {
+          const next = existing
+            ? prev.map((item) => (item.id === id ? card : item))
+            : [card, ...prev];
+          saveLocal(STORAGE_KEYS.userFlashcards, next, bcRef.current);
+          return next;
+        });
+      }
+      notify(existing ? 'Personal flashcard updated.' : 'Personal flashcard created.', 'success');
+    },
+    [mode, currentUser, userFlashcardDecks, userFlashcards, notify]
+  );
+
+  const deleteUserFlashcard = useCallback(
+    async (cardId: string) => {
+      if (!currentUser) throw new Error('Please sign in to manage personal flashcards.');
+      const card = userFlashcards.find(
+        (item) => item.id === cardId && item.ownerId === currentUser.uid
+      );
+      if (!card) throw new Error('Personal flashcard not found.');
+
+      if (mode === 'firebase' && db) {
+        await deleteDoc(doc(db, 'user_flashcards', cardId));
+      } else {
+        setUserFlashcards((prev) => {
+          const next = prev.filter((item) => item.id !== cardId);
+          saveLocal(STORAGE_KEYS.userFlashcards, next, bcRef.current);
+          return next;
+        });
+      }
+      notify('Personal flashcard deleted.', 'info');
+    },
+    [mode, currentUser, userFlashcards, notify]
+  );
+
+  const saveUserNewsCollection = useCallback(
+    async (rawName: string, existingId?: string) => {
+      if (!currentUser) throw new Error('Please sign in to manage your news groups.');
+      const name = rawName.trim();
+      if (!name || name.length > 60) throw new Error('Group names must be 1 to 60 characters.');
+
+      const existing = existingId
+        ? userNewsCollections.find(
+            (item) => item.id === existingId && item.ownerId === currentUser.uid
+          )
+        : undefined;
+      if (existingId && !existing) throw new Error('News group not found.');
+
+      const id = existingId || generateId('newsgrp');
+      const now = new Date().toISOString();
+      const group: UserNewsCollection = {
+        id,
+        ownerId: currentUser.uid,
+        name,
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+      };
+      if (mode === 'firebase' && db) {
+        await setDoc(doc(db, 'user_news_collections', id), {
+          ownerId: group.ownerId,
+          name: group.name,
+          createdAt: existing?.createdAt || serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        setUserNewsCollections((prev) => {
+          const next = existing
+            ? prev.map((item) => (item.id === id ? group : item))
+            : [group, ...prev];
+          saveLocal(STORAGE_KEYS.userNewsCollections, next, bcRef.current);
+          return next;
+        });
+      }
+      notify(existing ? 'News group renamed.' : 'News group created.', 'success');
+      return id;
+    },
+    [mode, currentUser, userNewsCollections, notify]
+  );
+
+  const deleteUserNewsCollection = useCallback(
+    async (collectionId: string) => {
+      if (!currentUser) throw new Error('Please sign in to manage your news groups.');
+      const group = userNewsCollections.find(
+        (item) => item.id === collectionId && item.ownerId === currentUser.uid
+      );
+      if (!group) throw new Error('News group not found.');
+
+      if (mode === 'firebase' && db) {
+        const itemsSnapshot = await getDocs(
+          query(
+            collection(db, 'user_news_collection_items'),
+            where('ownerId', '==', currentUser.uid)
+          )
+        );
+        const itemRefs = itemsSnapshot.docs
+          .filter((item) => item.data().collectionId === collectionId)
+          .map((item) => item.ref);
+        for (let offset = 0; offset < itemRefs.length; offset += 450) {
+          const batch = writeBatch(db);
+          itemRefs.slice(offset, offset + 450).forEach((ref) => batch.delete(ref));
+          await batch.commit();
+        }
+        await deleteDoc(doc(db, 'user_news_collections', collectionId));
+      } else {
+        setUserNewsCollectionItems((prev) => {
+          const next = prev.filter(
+            (item) =>
+              item.collectionId !== collectionId || item.ownerId !== currentUser.uid
+          );
+          saveLocal(STORAGE_KEYS.userNewsCollectionItems, next, bcRef.current);
+          return next;
+        });
+        setUserNewsCollections((prev) => {
+          const next = prev.filter(
+            (item) => item.id !== collectionId || item.ownerId !== currentUser.uid
+          );
+          saveLocal(STORAGE_KEYS.userNewsCollections, next, bcRef.current);
+          return next;
+        });
+      }
+      notify('News group and its saved articles deleted.', 'info');
+    },
+    [mode, currentUser, userNewsCollections, notify]
+  );
+
+  const setNewsCollectionArticle = useCallback(
+    async (collectionId: string, articleId: string, included: boolean) => {
+      if (!currentUser) throw new Error('Please sign in to organize news.');
+      const ownsGroupInState = userNewsCollections.some(
+        (item) => item.id === collectionId && item.ownerId === currentUser.uid
+      );
+      if (!ownsGroupInState) {
+        if (mode !== 'firebase' || !db) throw new Error('News group not found.');
+        const groupSnapshot = await getDoc(doc(db, 'user_news_collections', collectionId));
+        if (!groupSnapshot.exists() || groupSnapshot.data().ownerId !== currentUser.uid) {
+          throw new Error('News group not found.');
+        }
+      }
+      if (included && !articles.some((article) => article.id === articleId)) {
+        throw new Error('That published article is no longer available.');
+      }
+
+      const id = `${currentUser.uid}_${collectionId}_${articleId}`;
+      if (included && userNewsCollectionItems.some((item) => item.id === id)) return;
+      if (mode === 'firebase' && db) {
+        const itemRef = doc(db, 'user_news_collection_items', id);
+        if (included) {
+          await setDoc(itemRef, {
+            id,
+            ownerId: currentUser.uid,
+            collectionId,
+            articleId,
+            addedAt: serverTimestamp(),
+          });
+        } else {
+          await deleteDoc(itemRef);
+        }
+        setUserNewsCollectionItems((prev) =>
+          included
+            ? prev.some((item) => item.id === id)
+              ? prev
+              : [
+                  {
+                    id,
+                    ownerId: currentUser.uid,
+                    collectionId,
+                    articleId,
+                    addedAt: new Date().toISOString(),
+                  },
+                  ...prev,
+                ]
+            : prev.filter((item) => item.id !== id)
+        );
+      } else {
+        setUserNewsCollectionItems((prev) => {
+          const next = included
+            ? prev.some((item) => item.id === id)
+              ? prev
+              : [
+                  {
+                    id,
+                    ownerId: currentUser.uid,
+                    collectionId,
+                    articleId,
+                    addedAt: new Date().toISOString(),
+                  },
+                  ...prev,
+                ]
+            : prev.filter((item) => item.id !== id);
+          saveLocal(STORAGE_KEYS.userNewsCollectionItems, next, bcRef.current);
+          return next;
+        });
+      }
+      notify(included ? 'Article added to your news group.' : 'Article removed from your news group.', 'success');
+    },
+    [mode, currentUser, userNewsCollections, userNewsCollectionItems, articles, notify]
+  );
+
   // ---- Categories & Users ----
   const updateCategoryMeta = useCallback(
     async (category: CategoryMeta) => {
@@ -1207,6 +1666,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     saveLocal(STORAGE_KEYS.staticGk, SAMPLE_STATIC_GK, bcRef.current);
     setFlashcards(SAMPLE_FLASHCARDS);
     saveLocal(STORAGE_KEYS.flashcards, SAMPLE_FLASHCARDS, bcRef.current);
+    setUserFlashcardDecks([]);
+    saveLocal(STORAGE_KEYS.userFlashcardDecks, [], bcRef.current);
+    setUserFlashcards([]);
+    saveLocal(STORAGE_KEYS.userFlashcards, [], bcRef.current);
+    setUserNewsCollections([]);
+    saveLocal(STORAGE_KEYS.userNewsCollections, [], bcRef.current);
+    setUserNewsCollectionItems([]);
+    saveLocal(STORAGE_KEYS.userNewsCollectionItems, [], bcRef.current);
     setCategories(DEFAULT_CATEGORIES_META);
     saveLocal(STORAGE_KEYS.categories, DEFAULT_CATEGORIES_META, bcRef.current);
     setModerationLogs(SAMPLE_MODERATION_LOGS);
@@ -1230,6 +1697,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       submissions,
       staticGkTopics,
       flashcards,
+      userFlashcardDecks,
+      userFlashcards,
+      userNewsCollections,
+      userNewsCollectionItems,
       bookmarks,
       flashcardProgress,
       categories,
@@ -1256,6 +1727,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteStaticGKTopic,
       saveFlashcard,
       deleteFlashcard,
+      saveUserFlashcardDeck,
+      deleteUserFlashcardDeck,
+      saveUserFlashcard,
+      deleteUserFlashcard,
+      saveUserNewsCollection,
+      deleteUserNewsCollection,
+      setNewsCollectionArticle,
       updateCategoryMeta,
       updateUserRole,
       isBookmarked,
@@ -1273,6 +1751,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       submissions,
       staticGkTopics,
       flashcards,
+      userFlashcardDecks,
+      userFlashcards,
+      userNewsCollections,
+      userNewsCollectionItems,
       bookmarks,
       flashcardProgress,
       categories,
@@ -1299,6 +1781,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       deleteStaticGKTopic,
       saveFlashcard,
       deleteFlashcard,
+      saveUserFlashcardDeck,
+      deleteUserFlashcardDeck,
+      saveUserFlashcard,
+      deleteUserFlashcard,
+      saveUserNewsCollection,
+      deleteUserNewsCollection,
+      setNewsCollectionArticle,
       updateCategoryMeta,
       updateUserRole,
       isBookmarked,

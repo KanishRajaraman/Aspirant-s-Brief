@@ -1,3 +1,39 @@
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Existing application data (schemas are defined in src/types/index.ts):
+// - users/{uid}: uid, email, displayName, optional photoURL, role, createdAt.
+//   Profile reads are limited to the owner and administrators.
+// - published_articles/{articleId}: approved article content and verification
+//   metadata; publicly readable, administrator-written.
+// - news_submissions/{submissionId}: contributor identity, article/card drafts,
+//   status, timestamps, and moderation metadata; contributor/admin access.
+// - static_gk_topics/{topicId}: category, title, notes, facts, related IDs,
+//   publication state and verification metadata; published reads are public.
+// - flashcards/{flashcardId}: question, answer, category, exam, source and
+//   publication metadata; published reads are public.
+// - bookmarks/{bookmarkId}: userId, itemType, itemId, createdAt; owner-only.
+// - flashcard_progress/{progressId}: userId, flashcardId, status, updatedAt;
+//   owner-only.
+// - categories/{categoryId}: name, description, enabled, order; public-read.
+// - moderation_logs/{logId}: action, target, actor, optional reason, timestamp;
+//   administrator-only.
+//
+// Private user-created data:
+// - user_flashcard_decks/{deckId}: ownerId, name (1-60 chars), createdAt and
+//   updatedAt (Firestore timestamps); only the owner may read or write.
+// - user_flashcards/{cardId}: ownerId, deckId, question (1-500 chars), answer
+//   (1-2000 chars), category (1-80 chars), examRelevance (AFCAT/CDS/Both), and
+//   createdAt/updatedAt (Firestore timestamps); only the owner may read or write.
+// - user_news_collections/{collectionId}: ownerId, name (1-60 chars), and
+//   createdAt/updatedAt (Firestore timestamps); only the owner may read or write.
+// - user_news_collection_items/{itemId}: id, ownerId, collectionId, articleId
+//   and addedAt (Firestore timestamp); it references a published article without
+//   copying its content and is only readable by the owner.
+//
+// ===============================================================
+
 rules_version = '2';
 
 service cloud.firestore {
@@ -9,6 +45,98 @@ service cloud.firestore {
 
     function isOwner(uid) {
       return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function uidUnchanged() {
+      return isSignedIn()
+             && request.resource.data.ownerId == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return request.resource.data.ownerId == resource.data.ownerId;
+    }
+
+    function isRecent(time) {
+      return time is timestamp
+             && time > request.time - duration.value(5, 'm')
+             && time <= request.time;
+    }
+
+    function isValidTimestampFields(data) {
+      return data.createdAt is timestamp
+             && data.createdAt <= request.time
+             && isRecent(data.updatedAt);
+    }
+
+    function isValidUserFlashcardDeck(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'createdAt', 'updatedAt'])
+             && data.keys().hasOnly(['ownerId', 'name', 'createdAt', 'updatedAt'])
+             && data.ownerId is string
+             && data.name is string
+             && data.name.size() >= 1
+             && data.name.size() <= 60
+             && isValidTimestampFields(data);
+    }
+
+    function isValidUserFlashcard(data, uid) {
+      return data.keys().hasAll([
+               'ownerId', 'deckId', 'question', 'answer', 'category',
+               'examRelevance', 'createdAt', 'updatedAt'
+             ])
+             && data.keys().hasOnly([
+               'ownerId', 'deckId', 'question', 'answer', 'category',
+               'examRelevance', 'createdAt', 'updatedAt'
+             ])
+             && data.ownerId == uid
+             && data.deckId is string
+             && data.deckId.size() >= 1
+             && data.deckId.size() <= 100
+             && data.question is string
+             && data.question.size() >= 1
+             && data.question.size() <= 500
+             && data.answer is string
+             && data.answer.size() >= 1
+             && data.answer.size() <= 2000
+             && data.category is string
+             && data.category.size() >= 1
+             && data.category.size() <= 80
+             && data.examRelevance in ['AFCAT', 'CDS', 'Both']
+             && isValidTimestampFields(data);
+    }
+
+    function ownsFlashcardDeck(uid, deckId) {
+      return exists(/databases/$(database)/documents/user_flashcard_decks/$(deckId))
+             && get(/databases/$(database)/documents/user_flashcard_decks/$(deckId)).data.ownerId == uid;
+    }
+
+    function isValidUserNewsCollection(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'createdAt', 'updatedAt'])
+             && data.keys().hasOnly(['ownerId', 'name', 'createdAt', 'updatedAt'])
+             && data.ownerId is string
+             && data.name is string
+             && data.name.size() >= 1
+             && data.name.size() <= 60
+             && isValidTimestampFields(data);
+    }
+
+    function ownsNewsCollection(uid, collectionId) {
+      return exists(/databases/$(database)/documents/user_news_collections/$(collectionId))
+             && get(/databases/$(database)/documents/user_news_collections/$(collectionId)).data.ownerId == uid;
+    }
+
+    function isValidUserNewsCollectionItem(data, uid, itemId) {
+      return data.keys().hasAll(['id', 'ownerId', 'collectionId', 'articleId', 'addedAt'])
+             && data.keys().hasOnly(['id', 'ownerId', 'collectionId', 'articleId', 'addedAt'])
+             && data.id == itemId
+             && data.ownerId == uid
+             && data.collectionId is string
+             && data.collectionId.size() >= 1
+             && data.collectionId.size() <= 100
+             && data.articleId is string
+             && data.articleId.size() >= 1
+             && data.articleId.size() <= 150
+             && data.id == uid + '_' + data.collectionId + '_' + data.articleId
+             && isRecent(data.addedAt);
     }
 
     // Administrator check: requires either Firebase custom claim `admin == true`
@@ -104,6 +232,56 @@ service cloud.firestore {
       allow read: if isAdmin();
       allow create: if isAdmin() && request.resource.data.actorId == request.auth.uid;
       allow update, delete: if false;
+    }
+
+    // ---- Private User-Created Flashcard Decks ----
+    match /user_flashcard_decks/{deckId} {
+      allow read: if isOwner(resource.data.ownerId);
+      allow create: if uidUnchanged()
+                    && isValidUserFlashcardDeck(request.resource.data)
+                    && isRecent(request.resource.data.createdAt);
+      allow update: if isOwner(resource.data.ownerId)
+                    && uidNotModified()
+                    && isValidUserFlashcardDeck(request.resource.data)
+                    && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isOwner(resource.data.ownerId);
+    }
+
+    match /user_flashcards/{cardId} {
+      allow read: if isOwner(resource.data.ownerId);
+      allow create: if uidUnchanged()
+                    && isValidUserFlashcard(request.resource.data, request.auth.uid)
+                    && ownsFlashcardDeck(request.auth.uid, request.resource.data.deckId)
+                    && isRecent(request.resource.data.createdAt);
+      allow update: if isOwner(resource.data.ownerId)
+                    && uidNotModified()
+                    && isValidUserFlashcard(request.resource.data, request.auth.uid)
+                    && ownsFlashcardDeck(request.auth.uid, request.resource.data.deckId)
+                    && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isOwner(resource.data.ownerId);
+    }
+
+    // ---- Private User-Created News Groups ----
+    match /user_news_collections/{collectionId} {
+      allow read: if isOwner(resource.data.ownerId);
+      allow create: if uidUnchanged()
+                    && isValidUserNewsCollection(request.resource.data)
+                    && isRecent(request.resource.data.createdAt);
+      allow update: if isOwner(resource.data.ownerId)
+                    && uidNotModified()
+                    && isValidUserNewsCollection(request.resource.data)
+                    && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isOwner(resource.data.ownerId);
+    }
+
+    match /user_news_collection_items/{itemId} {
+      allow read: if isOwner(resource.data.ownerId);
+      allow create: if uidUnchanged()
+                    && isValidUserNewsCollectionItem(request.resource.data, request.auth.uid, itemId)
+                    && ownsNewsCollection(request.auth.uid, request.resource.data.collectionId)
+                    && exists(/databases/$(database)/documents/published_articles/$(request.resource.data.articleId));
+      allow update: if false;
+      allow delete: if isOwner(resource.data.ownerId);
     }
   }
 }

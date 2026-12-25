@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Bookmark, BookOpen } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Bookmark, BookOpen, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ArticleCard } from '../components/ArticleCard';
 import { FlashcardView } from '../components/FlashcardView';
@@ -8,9 +8,29 @@ import { CategoryBadge, ExamBadge } from '../components/Badges';
 import { cn } from '../lib/utils';
 
 export function BookmarksPage() {
-  const { currentUser, bookmarks, articles, staticGkTopics, flashcards, toggleBookmark } = useApp();
-  const [tab, setTab] = useState<'articles' | 'static_gk' | 'flashcards'>('articles');
+  const [searchParams] = useSearchParams();
+  const {
+    currentUser,
+    bookmarks,
+    articles,
+    staticGkTopics,
+    flashcards,
+    userFlashcards,
+    userNewsCollections,
+    userNewsCollectionItems,
+    saveUserNewsCollection,
+    deleteUserNewsCollection,
+    setNewsCollectionArticle,
+    toggleBookmark,
+    notify,
+  } = useApp();
+  const [tab, setTab] = useState<'articles' | 'static_gk' | 'flashcards' | 'news_groups'>(() =>
+    searchParams.get('tab') === 'news_groups' ? 'news_groups' : 'articles'
+  );
   const [flippedIds, setFlippedIds] = useState<Record<string, boolean>>({});
+  const [selectedNewsGroupId, setSelectedNewsGroupId] = useState('');
+  const [newsGroupName, setNewsGroupName] = useState('');
+  const [editingNewsGroupId, setEditingNewsGroupId] = useState<string | undefined>();
 
   const userBookmarks = useMemo(
     () => (currentUser ? bookmarks.filter((b) => b.userId === currentUser.uid) : []),
@@ -33,8 +53,62 @@ export function BookmarksPage() {
     const ids = new Set(
       userBookmarks.filter((b) => b.itemType === 'flashcard').map((b) => b.itemId)
     );
-    return flashcards.filter((f) => ids.has(f.id));
-  }, [userBookmarks, flashcards]);
+    return [
+      ...flashcards.filter((f) => ids.has(f.id)),
+      ...userFlashcards.filter((card) => card.ownerId === currentUser?.uid && ids.has(card.id)),
+    ];
+  }, [userBookmarks, flashcards, userFlashcards, currentUser]);
+
+  const myNewsGroups = useMemo(
+    () =>
+      currentUser
+        ? userNewsCollections.filter((group) => group.ownerId === currentUser.uid)
+        : [],
+    [currentUser, userNewsCollections]
+  );
+  const selectedNewsGroup = myNewsGroups.find((group) => group.id === selectedNewsGroupId);
+  const selectedGroupArticles = useMemo(() => {
+    const articleIds = new Set(
+      userNewsCollectionItems
+        .filter(
+          (item) =>
+            item.ownerId === currentUser?.uid && item.collectionId === selectedNewsGroupId
+        )
+        .map((item) => item.articleId)
+    );
+    return articles.filter((article) => articleIds.has(article.id));
+  }, [articles, userNewsCollectionItems, currentUser, selectedNewsGroupId]);
+
+  useEffect(() => {
+    if (!myNewsGroups.some((group) => group.id === selectedNewsGroupId)) {
+      setSelectedNewsGroupId(myNewsGroups[0]?.id || '');
+    }
+  }, [myNewsGroups, selectedNewsGroupId]);
+
+  const handleSaveNewsGroup = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    try {
+      const id = await saveUserNewsCollection(newsGroupName, editingNewsGroupId);
+      setSelectedNewsGroupId(id);
+      setNewsGroupName('');
+      setEditingNewsGroupId(undefined);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not save this news group.', 'error');
+    }
+  };
+
+  const handleDeleteNewsGroup = async () => {
+    if (!selectedNewsGroup) return;
+    if (!window.confirm(`Delete "${selectedNewsGroup.name}" and its saved articles?`)) return;
+    try {
+      await deleteUserNewsCollection(selectedNewsGroup.id);
+      setSelectedNewsGroupId('');
+      setNewsGroupName('');
+      setEditingNewsGroupId(undefined);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not delete this news group.', 'error');
+    }
+  };
 
   if (!currentUser) {
     return (
@@ -76,6 +150,7 @@ export function BookmarksPage() {
           { id: 'articles', label: `Current Affairs (${savedArticles.length})` },
           { id: 'static_gk', label: `Static GK (${savedStatic.length})` },
           { id: 'flashcards', label: `Flashcards (${savedCards.length})` },
+          { id: 'news_groups', label: `News Groups (${myNewsGroups.length})` },
         ].map((item) => (
           <button
             key={item.id}
@@ -170,6 +245,139 @@ export function BookmarksPage() {
             ))}
           </div>
         ))}
+
+      {tab === 'news_groups' && (
+        <div className="space-y-5">
+          <section className="ab-card space-y-4 p-5">
+            <div>
+              <h2 className="font-serif text-lg font-bold text-slate-900 dark:text-white">
+                Your Private News Groups
+              </h2>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                Organize published briefs into private collections. The groups are visible only to you.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {myNewsGroups.map((group) => (
+                <button
+                  key={group.id}
+                  type="button"
+                  onClick={() => setSelectedNewsGroupId(group.id)}
+                  className={`rounded-lg px-3 py-2 text-xs font-semibold ${
+                    selectedNewsGroupId === group.id
+                      ? 'bg-navy-900 text-white dark:bg-navy-600'
+                      : 'border border-slate-200 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {group.name}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedNewsGroup && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingNewsGroupId(selectedNewsGroup.id);
+                      setNewsGroupName(selectedNewsGroup.name);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                  >
+                    <Pencil className="h-3.5 w-3.5" /> Rename
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteNewsGroup}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 dark:border-rose-900 dark:text-rose-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" /> Delete
+                  </button>
+                </>
+              )}
+              <form onSubmit={handleSaveNewsGroup} className="flex min-w-[250px] flex-1 gap-2">
+                <input
+                  value={newsGroupName}
+                  onChange={(event) => setNewsGroupName(event.target.value)}
+                  maxLength={60}
+                  placeholder="Name a new news group"
+                  aria-label="News group name"
+                  className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900"
+                  required
+                />
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-navy-900 px-3 py-2 text-xs font-semibold text-white hover:bg-navy-700 dark:bg-navy-600"
+                >
+                  {editingNewsGroupId ? <Pencil className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                  {editingNewsGroupId ? 'Save Name' : 'Create Group'}
+                </button>
+                {editingNewsGroupId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingNewsGroupId(undefined);
+                      setNewsGroupName('');
+                    }}
+                    aria-label="Cancel renaming news group"
+                    className="rounded-lg border border-slate-200 px-2 text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </form>
+            </div>
+          </section>
+
+          {!selectedNewsGroup ? (
+            <div className="ab-card p-10 text-center text-sm text-slate-600 dark:text-slate-300">
+              Create a group to start organizing current affairs.
+            </div>
+          ) : selectedGroupArticles.length === 0 ? (
+            <div className="ab-card space-y-2 p-10 text-center text-sm text-slate-600 dark:text-slate-300">
+              <p>This group is empty. Open a published brief and choose Add to News Group.</p>
+              <Link to="/" className="font-semibold text-navy-800 hover:underline dark:text-sky-300">
+                Browse current affairs
+              </Link>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {selectedGroupArticles.map((article) => (
+                <article key={article.id} className="ab-card flex flex-wrap items-center justify-between gap-3 p-4">
+                  <div className="min-w-0">
+                    <Link
+                      to={`/article/${article.id}`}
+                      className="font-serif font-bold text-slate-900 hover:text-navy-700 dark:text-white dark:hover:text-sky-300"
+                    >
+                      {article.title}
+                    </Link>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      {article.category} · {article.publicationDate}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void setNewsCollectionArticle(selectedNewsGroup.id, article.id, false).catch(
+                        (error: unknown) =>
+                          notify(
+                            error instanceof Error ? error.message : 'Could not remove this article.',
+                            'error'
+                          )
+                      )
+                    }
+                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:border-slate-700 dark:text-slate-200"
+                  >
+                    Remove
+                  </button>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

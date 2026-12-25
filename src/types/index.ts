@@ -1,6 +1,9 @@
+import type { Timestamp } from 'firebase/firestore';
+
 export type ExamRelevance = 'AFCAT' | 'CDS' | 'Both';
 
 export type UserRole = 'user' | 'admin';
+export type UserDataTimestamp = string | Timestamp;
 
 export type SubmissionStatus =
   | 'Processing'
@@ -157,6 +160,42 @@ export interface Flashcard {
   createdAt: string;
   isPublished: boolean;
   isSample?: boolean;
+}
+
+export interface UserFlashcardDeck {
+  id: string;
+  ownerId: string;
+  name: string;
+  createdAt: UserDataTimestamp;
+  updatedAt: UserDataTimestamp;
+}
+
+export interface UserFlashcard {
+  id: string;
+  ownerId: string;
+  deckId: string;
+  question: string;
+  answer: string;
+  category: string;
+  examRelevance: ExamRelevance;
+  createdAt: UserDataTimestamp;
+  updatedAt: UserDataTimestamp;
+}
+
+export interface UserNewsCollection {
+  id: string;
+  ownerId: string;
+  name: string;
+  createdAt: UserDataTimestamp;
+  updatedAt: UserDataTimestamp;
+}
+
+export interface UserNewsCollectionItem {
+  id: string;
+  ownerId: string;
+  collectionId: string;
+  articleId: string;
+  addedAt: UserDataTimestamp;
 }
 
 export interface StaticGKTopic {

@@ -6,7 +6,8 @@ import { CategoryBadge, ExamBadge, SampleBadge } from './Badges';
 import { cn } from '../lib/utils';
 
 interface FlashcardViewProps {
-  card: Flashcard;
+  card: Pick<Flashcard, 'id' | 'question' | 'answer' | 'category' | 'examRelevance'> &
+    Partial<Pick<Flashcard, 'sourceType' | 'articleId' | 'isSample'>>;
   flipped: boolean;
   onFlip: () => void;
   showActions?: boolean;
