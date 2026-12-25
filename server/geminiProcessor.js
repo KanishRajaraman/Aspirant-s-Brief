@@ -188,8 +188,6 @@ const DOCUMENT_NEWS_SCHEMA = {
   properties: {
     articles: {
       type: 'array',
-      minItems: 1,
-      maxItems: 30,
       items: {
         type: 'object',
         properties: {
@@ -200,41 +198,11 @@ const DOCUMENT_NEWS_SCHEMA = {
           eventDate: { type: 'string' },
           whyInNews: { type: 'string' },
           summary: { type: 'string' },
-          keyHighlights: { type: 'array', items: { type: 'string' }, minItems: 3, maxItems: 8 },
-          importantFacts: {
-            type: 'array',
-            minItems: 2,
-            maxItems: 10,
-            items: {
-              type: 'object',
-              properties: {
-                label: { type: 'string' },
-                value: { type: 'string' },
-                needsVerification: { type: 'boolean' },
-              },
-              required: ['label', 'value', 'needsVerification'],
-            },
-          },
-          relatedStaticGK: {
-            type: 'array',
-            minItems: 1,
-            maxItems: 6,
-            items: {
-              type: 'object',
-              properties: {
-                text: { type: 'string' },
-                category: { type: 'string', enum: STATIC_GK_CATEGORIES },
-                needsVerification: { type: 'boolean' },
-              },
-              required: ['text', 'category', 'needsVerification'],
-            },
-          },
+          keyHighlights: { type: 'string' },
+          importantFacts: { type: 'string' },
           examRelevance: { type: 'string', enum: EXAM_RELEVANCE },
-          keywords: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 12 },
-          organisations: { type: 'array', items: { type: 'string' }, maxItems: 10 },
-          personalities: { type: 'array', items: { type: 'string' }, maxItems: 10 },
-          countries: { type: 'array', items: { type: 'string' }, maxItems: 12 },
-          uncertaintyFlags: { type: 'array', items: { type: 'string' }, maxItems: 8 },
+          keywords: { type: 'string' },
+          uncertaintyFlags: { type: 'string' },
         },
         required: [
           'title',
@@ -246,12 +214,8 @@ const DOCUMENT_NEWS_SCHEMA = {
           'summary',
           'keyHighlights',
           'importantFacts',
-          'relatedStaticGK',
           'examRelevance',
           'keywords',
-          'organisations',
-          'personalities',
-          'countries',
           'uncertaintyFlags',
         ],
       },
@@ -260,8 +224,23 @@ const DOCUMENT_NEWS_SCHEMA = {
   required: ['articles'],
 };
 
+const DocumentArticleSchema = z.object({
+  title: z.string().min(5).max(200),
+  category: z.enum(CATEGORIES),
+  subcategory: z.string().min(2).max(100),
+  publicationDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  eventDate: z.string().optional().default(''),
+  whyInNews: z.string().min(10).max(600),
+  summary: z.string().min(20).max(900),
+  keyHighlights: z.string().max(3200),
+  importantFacts: z.string().max(3200),
+  examRelevance: z.enum(EXAM_RELEVANCE),
+  keywords: z.string().max(600),
+  uncertaintyFlags: z.string().max(1000).default(''),
+});
+
 const DocumentNewsResponseSchema = z.object({
-  articles: z.array(ProcessedResponseSchema.omit({ flashcards: true })).min(1).max(30),
+  articles: z.array(DocumentArticleSchema).min(1).max(30),
 });
 
 const SYSTEM_INSTRUCTION = `You are a factual current affairs editor for AFCAT and CDS Indian defence examination aspirants.
@@ -293,7 +272,8 @@ EDITORIAL RULES:
 2. Paraphrase; do not reproduce long passages verbatim.
 3. Preserve names, dates, locations, figures, ranks, acronyms, and organizations exactly when present. Flag unclear or conflicting claims in uncertaintyFlags.
 4. Use the document's stated publication date; if absent, use today's date supplied in the prompt and flag that the date was inferred.
-5. Keep summaries concise and factual, suitable for AFCAT/CDS revision.`;
+5. Keep summaries concise and factual, suitable for AFCAT/CDS revision.
+6. Return keyHighlights, importantFacts, keywords, and uncertaintyFlags as plain strings with one item per line. Write importantFacts as "Label: Value". Use an empty string when there are no uncertainty flags.`;
 
 export function isGeminiConfigured(overrideApiKey) {
   const key = (overrideApiKey || process.env.GEMINI_API_KEY || '').trim();
@@ -473,7 +453,7 @@ export async function processNewsPdfWithGemini(pdfBase64, options = {}) {
           role: 'user',
           parts: [
             {
-              text: `Today's date is ${todayIso}. Extract all distinct important current-affairs news items from the attached PDF. Return 1 to 30 structured articles, each conforming to the provided schema.`,
+              text: `Today's date is ${todayIso}. Extract all distinct important current-affairs news items from the attached PDF. Return up to 30 structured articles. Put each key highlight, important fact, keyword, and uncertainty flag on its own line in the corresponding string field.`,
             },
             { inlineData: { mimeType: 'application/pdf', data: pdfBase64 } },
           ],
@@ -532,5 +512,39 @@ export async function processNewsPdfWithGemini(pdfBase64, options = {}) {
     );
   }
 
-  return { articles: validated.data.articles, aiModel: model };
+  const articles = validated.data.articles.map((draft) => ({
+    ...draft,
+    eventDate: draft.eventDate || '',
+    keyHighlights: draft.keyHighlights
+      .split(/\r?\n/)
+      .map((line) => line.replace(/^(?:[-*]\s*|\d+[.)]\s*)/, '').trim())
+      .filter(Boolean),
+    importantFacts: draft.importantFacts
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const separator = line.indexOf(':');
+        return separator < 0
+          ? { label: 'Fact', value: line }
+          : {
+              label: line.slice(0, separator).trim(),
+              value: line.slice(separator + 1).trim(),
+            };
+      }),
+    relatedStaticGK: [],
+    keywords: draft.keywords
+      .split(/[,\r\n]/)
+      .map((keyword) => keyword.trim())
+      .filter(Boolean),
+    organisations: [],
+    personalities: [],
+    countries: [],
+    uncertaintyFlags: draft.uncertaintyFlags
+      .split(/\r?\n/)
+      .map((flag) => flag.trim())
+      .filter(Boolean),
+  }));
+
+  return { articles, aiModel: model };
 }
